@@ -1,6 +1,70 @@
 
 'use strict';
 
+/* ===== قناة سريعة (UDP-like) للحركة: LAN + تبادل الأكواد =====
+   القناة العادية مرتبة ومضمونة، فأي حزمة ضايعة بتأخّر كل اللي بعدها (lag/تقطيع).
+   رسائل state/ping/pong بتروح على قناة تانية غير مرتبة وبدون إعادة إرسال → بنج أقل وحركة أنعم.
+   كل الباقي (لوبي، أحداث، شات) بيفضل على القناة المضمونة. بيتفعّل تلقائياً على الجهازين. */
+(function () {
+  try {
+    if (typeof RTCPeerConnection === 'undefined' || window.__hawaFastShim) return;
+    window.__hawaFastShim = true;
+    const proto = RTCPeerConnection.prototype;
+    const FAST = /^\{"t":"(state|ping|pong)"/;
+    function wrapMain(pc, dc) {
+      if (!dc || dc.__hawaWrapped) return;
+      dc.__hawaWrapped = true;
+      const orig = dc.send.bind(dc);
+      dc.send = function (data) {
+        try {
+          const f = pc.__hawaFast;
+          if (f && f.readyState === 'open' && typeof data === 'string' && data.length < 12000 && FAST.test(data) && f.bufferedAmount < 32768) {
+            f.send(data); return;
+          }
+        } catch (_) {}
+        return orig(data);
+      };
+    }
+    const origCDC = proto.createDataChannel;
+    proto.createDataChannel = function (label, opts) {
+      const dc = origCDC.call(this, label, opts);
+      if (label === 'hawa') {
+        this.__mainDC = dc;
+        try {
+          const f = origCDC.call(this, 'hawa-fast', { ordered: false, maxRetransmits: 0 });
+          this.__hawaFast = f;
+          f.onmessage = (e) => { try { if (dc.onmessage) dc.onmessage(e); } catch (_) {} };
+        } catch (_) {}
+        wrapMain(this, dc);
+      }
+      return dc;
+    };
+    const d = Object.getOwnPropertyDescriptor(proto, 'ondatachannel');
+    if (d && d.configurable) {
+      Object.defineProperty(proto, 'ondatachannel', {
+        configurable: true, enumerable: true,
+        get() { return this.__userODC || null; },
+        set(fn) {
+          this.__userODC = fn;
+          if (this.__hawaODCbound) return;
+          this.__hawaODCbound = true;
+          this.addEventListener('datachannel', (ev) => {
+            const ch = ev.channel;
+            if (ch && ch.label === 'hawa-fast') {
+              this.__hawaFast = ch;
+              ch.onmessage = (e) => { const m = this.__mainDC; try { if (m && m.onmessage) m.onmessage(e); } catch (_) {} };
+              return;
+            }
+            this.__mainDC = ch;
+            wrapMain(this, ch);
+            if (this.__userODC) this.__userODC.call(this, ev);
+          });
+        }
+      });
+    }
+  } catch (e) { console.warn('fast channel shim', e); }
+})();
+
 const HawaNet = (() => {
   function randCode() {
     const a = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -13,6 +77,12 @@ const HawaNet = (() => {
   }
 
   
+  // أي TURN من window.HAWA_NET_CONFIG بيتضاف قبل STUN الافتراضية
+  function hawaIce(base) {
+    const c = (typeof window !== 'undefined' && window.HAWA_NET_CONFIG) || {};
+    const extra = Array.isArray(c.iceServers) ? c.iceServers : [];
+    return extra.concat(base);
+  }
   function peerJsOptions() {
     return {
       host: '0.peerjs.com',
@@ -22,11 +92,12 @@ const HawaNet = (() => {
       debug: 1,
       pingInterval: 5000,
       config: {
-        iceServers: [
+        iceServers: hawaIce([
           { urls: 'stun:stun.l.google.com:19302' },
           { urls: 'stun:stun1.l.google.com:19302' },
           { urls: 'stun:stun.cloudflare.com:3478' }
-        ]
+        ]),
+        iceCandidatePoolSize: 4
       }
     };
   }
@@ -230,9 +301,27 @@ const HawaNet = (() => {
   }
 
   
+  /* عنوان سيرفر اللان المختار (IP:port). فاضي = السيرفر المحلي */
+  let _lanBase = '';
+  function setLanBase(b) {
+    b = String(b || '').trim().replace(/\/+$/, '');
+    if (b && !/^https?:\/\//i.test(b)) b = 'http://' + b;
+    _lanBase = b;
+    try { if (b) sessionStorage.setItem('hawa_lan_base', b); else sessionStorage.removeItem('hawa_lan_base'); } catch (_) {}
+  }
   function lanBase() {
-    
-    return location.origin;
+    return _lanBase || location.origin;
+  }
+  async function listLanRooms(base, timeoutMs) {
+    const b = String(base || '').trim().replace(/\/+$/, '') || location.origin;
+    const url = (/^https?:\/\//i.test(b) ? b : 'http://' + b) + '/api/lan/rooms';
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), timeoutMs || 2500);
+    try {
+      const r = await fetch(url, { cache: 'no-store', signal: ac.signal });
+      const j = await r.json();
+      return (j && j.rooms) || [];
+    } finally { clearTimeout(t); }
   }
 
   async function lanFetch(path, opts) {
@@ -244,22 +333,38 @@ const HawaNet = (() => {
   }
 
   function makePC() {
-    
-    return new RTCPeerConnection({ iceServers: [] });
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    // مسار صوتي جاهز من البداية عشان المايك يشتغل في LAN بدون إعادة تفاوض
+    try { pc.addTransceiver('audio', { direction: 'sendrecv' }); } catch (_) {}
+    try {
+      pc.addEventListener('track', (ev) => {
+        try {
+          if (ev.track && ev.track.kind === 'audio') {
+            const stream = (ev.streams && ev.streams[0]) || new MediaStream([ev.track]);
+            if (typeof window !== 'undefined' && window.__HAWA_ON_REMOTE_AUDIO) {
+              window.__HAWA_ON_REMOTE_AUDIO('lan-remote', stream);
+            }
+          }
+        } catch (_) {}
+      });
+    } catch (_) {}
+    return pc;
   }
 
-  async function createHostLan({ roomName, hostName, onPeerJoin, onPeerLeave, onMessage, onPlayers }) {
+  async function createHostLan({ roomName, hostName, base, maxPlayers, minPlayers, gameName, onPeerJoin, onPeerLeave, onMessage, onPlayers }) {
+    if (base) setLanBase(base);
     const peerId = randId('h');
     const created = await lanFetch('/api/lan/create', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: roomName, hostName: hostName || 'مضيف', peerId })
+      body: JSON.stringify({ name: roomName, hostName: hostName || 'مضيف', peerId, max: maxPlayers, min: minPlayers, gameName: gameName || '' })
     });
     const code = created.code;
     const channels = new Map(); 
     let pollAfter = 0;
     let stopped = false;
     let knownPlayers = created.players || [{ id: peerId, name: hostName || 'مضيف', slot: 1, host: true }];
+    const netApi = { transport: 'lan', code, peerId, onData: null };
 
     async function ensureChannel(remoteId) {
       if (channels.has(remoteId)) return channels.get(remoteId);
@@ -296,7 +401,10 @@ const HawaNet = (() => {
         if (d && d.t === 'hello') {
           api.playerName = d.name || 'لاعب';
           onPeerJoin && onPeerJoin(api);
-        } else onMessage && onMessage(remoteId, d);
+        } else {
+          onMessage && onMessage(remoteId, d);
+          try { if (typeof netApi.onData === 'function') netApi.onData(remoteId, d); } catch (_) {}
+        }
       };
 
       const offer = await pc.createOffer();
@@ -338,22 +446,37 @@ const HawaNet = (() => {
           }
         }
       } catch (e) {  }
-      if (!stopped) setTimeout(poll, 700);
+      if (!stopped) setTimeout(poll, 120);
     }
     poll();
 
-    return {
+    Object.assign(netApi, {
       transport: 'lan',
       code,
       peerId,
+      forEachChannel(cb) {
+        let i = 0;
+        for (const [id, e] of channels) {
+          i++;
+          try {
+            cb({
+              dc: e.dc,
+              pc: e.pc,
+              remoteApi: e.api,
+              slot: (e.api && e.api.slot) || i,
+              remoteId: id
+            }, i);
+          } catch (_) {}
+        }
+      },
       broadcast(m) {
         for (const e of channels.values()) {
-          try { if (e.dc.readyState === 'open') e.dc.send(JSON.stringify(m)); } catch (_) {}
+          try { if (e.dc && e.dc.readyState === 'open') e.dc.send(JSON.stringify(m)); } catch (_) {}
         }
       },
       sendTo(id, m) {
         const e = channels.get(id);
-        if (e && e.dc.readyState === 'open') try { e.dc.send(JSON.stringify(m)); } catch (_) {}
+        if (e && e.dc && e.dc.readyState === 'open') try { e.dc.send(JSON.stringify(m)); } catch (_) {}
       },
       destroy(keepRoom) {
         stopped = true;
@@ -365,10 +488,12 @@ const HawaNet = (() => {
           body: JSON.stringify({ code, peerId })
         }).catch(() => {});
       }
-    };
+    });
+    return netApi;
   }
 
-  async function joinHostLan({ code, playerName, onWelcome, onLobby, onStart, onMessage, onClose, onPlayers }) {
+  async function joinHostLan({ code, base, playerName, onWelcome, onLobby, onStart, onMessage, onClose, onPlayers }) {
+    if (base) setLanBase(base);
     code = String(code || '').trim().toUpperCase();
     const peerId = randId('g');
     const joined = await lanFetch('/api/lan/join', {
@@ -384,6 +509,7 @@ const HawaNet = (() => {
     let pollAfter = 0;
     let stopped = false;
     let opened = false;
+    const netApi = { transport: 'lan', code, peerId, slot: joined.slot, onData: null, _dc: null };
 
     pc.onicecandidate = e => {
       if (!e.candidate) return;
@@ -409,9 +535,17 @@ const HawaNet = (() => {
         else if (d.t === 'lobby') onLobby && onLobby(d.players || []);
         else if (d.t === 'start') onStart && onStart(d);
         else if (d.t === 'full') { onClose && onClose(); alert('الرووم ممتلئ'); }
-        else if (d.t === 'kick' && d.slot === joined.slot) { alert('تم طردك'); onClose && onClose(); }
-        else onMessage && onMessage('host', d);
+        else if (d.t === 'kick' || d.t === 'lock') {
+          // مرّر للقيمة العليا عشان ترجع اللاعب لقائمة اللعب برسالة واضحة
+          try { onMessage && onMessage('host', d); } catch (_) {}
+          try { if (typeof netApi.onData === 'function') netApi.onData('host', d); } catch (_) {}
+        }
+        else {
+          onMessage && onMessage('host', d);
+          try { if (typeof netApi.onData === 'function') netApi.onData('host', d); } catch (_) {}
+        }
       };
+      try { netApi._dc = dc; } catch (_) {}
     };
 
     async function poll() {
@@ -419,6 +553,14 @@ const HawaNet = (() => {
       try {
         const res = await lanFetch('/api/lan/signal/' + code + '?peer=' + encodeURIComponent(peerId) + '&after=' + pollAfter);
         if (res.serverTime) pollAfter = res.serverTime;
+        if (res.locked || res.gone) {
+          try { onMessage && onMessage('host', { t: 'lock', reason: res.reason || 'تم إلغاء الرووم' }); } catch(_){}
+          return;
+        }
+        if (res.kicked) {
+          try { onMessage && onMessage('host', { t: 'kick', slot: joined.slot, reason: res.reason || 'تم طردك من الرووم' }); } catch(_){}
+          return;
+        }
         if (res.players) {
           onPlayers && onPlayers(res.players);
           onLobby && onLobby(res.players);
@@ -442,7 +584,7 @@ const HawaNet = (() => {
           }
         }
       } catch (e) {}
-      if (!stopped) setTimeout(poll, 700);
+      if (!stopped) setTimeout(poll, 120);
     }
     poll();
 
@@ -455,13 +597,19 @@ const HawaNet = (() => {
       gameName: ''
     });
 
-    return {
+    Object.assign(netApi, {
       transport: 'lan',
       code,
       peerId,
       slot: joined.slot,
+      _dc: dc,
+      forEachChannel(cb) {
+        try { cb({ dc: dc, pc: pc, remoteApi: null, slot: joined.slot, remoteId: 'host' }, 1); } catch (_) {}
+      },
       broadcast(m) { try { if (dc && dc.readyState === 'open') dc.send(JSON.stringify(m)); } catch (_) {} },
       sendTo() { try { if (dc && dc.readyState === 'open') dc.send(JSON.stringify(arguments[1])); } catch (_) {} },
+      sendToHost(m) { try { if (dc && dc.readyState === 'open') dc.send(JSON.stringify(m)); } catch (_) {} },
+      send(m) { try { if (dc && dc.readyState === 'open') dc.send(JSON.stringify(m)); } catch (_) {} },
       destroy(keepRoom) {
         stopped = true;
         try { if (dc) dc.close(); pc.close(); } catch (_) {}
@@ -471,17 +619,17 @@ const HawaNet = (() => {
           body: JSON.stringify({ code, peerId })
         }).catch(() => {});
       }
-    };
+    });
+    return netApi;
   }
 
   
   function rtcIceServers() {
-    return [
+    // سيرفرين فقط — أسرع في التجميع من غير ما نضيع وقت على STUN زيادة
+    return hawaIce([
       { urls: 'stun:stun.l.google.com:19302' },
-      { urls: 'stun:stun1.l.google.com:19302' },
-      { urls: 'stun:stun2.l.google.com:19302' },
-      { urls: 'stun:global.stun.twilio.com:3478' }
-    ];
+      { urls: 'stun:stun.cloudflare.com:3478' }
+    ]);
   }
   function rtcSanitizeCode(code) {
     let s = String(code || '');
@@ -565,17 +713,44 @@ const HawaNet = (() => {
     return sdp;
   }
   function rtcWaitIce(pc, ms) {
+    // تجميع ICE سريع: نكمل عند complete أو عند وجود host/srflx أو بعد مهلة قصيرة
     return new Promise(resolve => {
       if (!pc || pc.iceGatheringState === 'complete') return resolve();
       let done = false;
-      const finish = () => { if (done) return; done = true; try { pc.removeEventListener('icecandidate', onCand); } catch (_) {} resolve(); };
-      const onCand = (ev) => { if (!ev.candidate) finish(); };
+      let gotUseful = false;
+      let candCount = 0;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        try { pc.removeEventListener('icecandidate', onCand); } catch (_) {}
+        try { pc.removeEventListener('icegatheringstatechange', onState); } catch (_) {}
+        resolve();
+      };
+      const onCand = (ev) => {
+        if (!ev.candidate) { finish(); return; }
+        candCount++;
+        const c = ev.candidate.candidate || '';
+        // host محلي أو srflx (STUN) يكفي للربط في أغلب الحالات
+        if (/ typ host /.test(c) || / typ srflx /.test(c)) gotUseful = true;
+        // بعد مرشّحين مفيدين ندي مهلة قصيرة لجمع باقي المرشحات
+        if (gotUseful && candCount >= 2) setTimeout(finish, 180);
+      };
+      const onState = () => {
+        if (pc.iceGatheringState === 'complete') finish();
+      };
       pc.addEventListener('icecandidate', onCand);
-      setTimeout(finish, ms || 4000);
+      pc.addEventListener('icegatheringstatechange', onState);
+      // سقف أقصى منخفض جدًا عشان توليد كود القائد يبقاش بطيء
+      setTimeout(finish, ms || 1100);
     });
   }
   function rtcMakePc() {
-    return new RTCPeerConnection({ iceServers: rtcIceServers() });
+    return new RTCPeerConnection({
+      iceServers: rtcIceServers(),
+      iceCandidatePoolSize: 4,
+      bundlePolicy: 'max-bundle',
+      rtcpMuxPolicy: 'require'
+    });
   }
 
   
@@ -658,7 +833,7 @@ const HawaNet = (() => {
 
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
-      await rtcWaitIce(pc, 4500);
+      await rtcWaitIce(pc, 1100);
       const sdp = pc.localDescription && pc.localDescription.sdp;
       entry.offerCode = rtcEncodeSdp(sdp, 'offer');
       entry.status = 'offer-ready';
@@ -890,7 +1065,7 @@ const HawaNet = (() => {
         } catch (_) {}
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
-        await rtcWaitIce(pc, 4500);
+        await rtcWaitIce(pc, 1100);
         this.answerCode = rtcEncodeSdp(pc.localDescription.sdp, 'answer');
         this.offerCode = null;
         this._offerRaw = null;
@@ -947,7 +1122,7 @@ const HawaNet = (() => {
     return api;
   }
 
-  return { createHost, joinHost, createHostLan, joinHostLan, createHostCodes, joinHostCodes, randCode };
+  return { setLanBase, listLanRooms, createHost, joinHost, createHostLan, joinHostLan, createHostCodes, joinHostCodes, randCode };
 
 })();
 
@@ -964,7 +1139,7 @@ const HawaPlay = (() => {
     scene.background = new T.Color(0x87b8e0);
     scene.fog = new T.Fog(0x87b8e0, 40, 160);
     cam = new T.PerspectiveCamera(60, 1, .1, 400);
-    ren = new T.WebGLRenderer({ antialias: true });
+    ren = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     ren.setPixelRatio(Math.min(devicePixelRatio, 2));
     el.appendChild(ren.domElement);
     const hemi = new T.HemisphereLight(0xcfe3ff, 0x3a3f4a, .95);

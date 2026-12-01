@@ -191,12 +191,10 @@
     arms[nm] = {sh, el, wr, fingers, thumb: [t1, t2]};
   }
 
-  const blob = new T.Mesh(new T.CircleGeometry(.34, 14), new T.MeshBasicMaterial({color: 0x000000, transparent: true, opacity: .34, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2}));
-  blob.rotation.x = -Math.PI / 2; blob.position.y = .025; blob.renderOrder = 1; root.add(blob);
 
   root.scale.setScalar(PSC);
   const st = {t: Math.random() * 10, blink: 2.5, blinkT: 0, land: 0, wasAir: false, pvy: 0, cw: cape.map(() => ({a: .1, v: 0, z: 0, zv: 0})), neutral: false, hip: 0, eyeTx: 0, eyeTy: 0, eyeNext: 1 + Math.random() * 2};
-  return {root, pelvis, waist, chest, neck, head, eyes, lids, brows, lipU, lipD, fs: null, cape, L: legs.L, R: legs.R, AL: arms.L, AR: arms.R, st, hipY: HIP, sec, blob, tie};
+  return {root, pelvis, waist, chest, neck, head, eyes, lids, brows, lipU, lipD, fs: null, cape, L: legs.L, R: legs.R, AL: arms.L, AR: arms.R, st, hipY: HIP, sec, blob: null, tie};
 }
 
   W.HawaPlayerPreview = {

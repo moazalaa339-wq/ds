@@ -1,8 +1,8 @@
 {
-  "name": "Hawa Engine",
+  "name": "Hawa Engine - محرك هوا",
   "short_name": "Hawa",
-  "start_url": "./",
-  "scope": "/",
+  "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#0b0912",
@@ -19,5 +19,10 @@
       "type": "image/png"
     }
   ],
-  "version": "2.82"
+  "version": "2.75-web",
+  "id": "./",
+  "display_override": [
+    "window-controls-overlay",
+    "standalone"
+  ]
 }

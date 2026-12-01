@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
+<script charset="utf-8" src="hawa-web-local.js"></script>
+<link rel="manifest" href="manifest.json">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#06050a">
@@ -25,9 +27,37 @@
   --leaf:26px 4px 26px 4px;
 }
 *{box-sizing:border-box;margin:0;padding:0}
+/* سكرول بستايل المحرك */
+*{scrollbar-width:thin;scrollbar-color:#3d3454 transparent}
+*::-webkit-scrollbar{width:8px;height:8px}
+*::-webkit-scrollbar-track{background:transparent}
+*::-webkit-scrollbar-thumb{background:#3d3454;border-radius:8px;border:2px solid transparent;background-clip:padding-box}
+*::-webkit-scrollbar-thumb:hover{background:#52486e;background-clip:padding-box}
+*::-webkit-scrollbar-corner{background:transparent}
 html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--tx);
   font:14px/1.5 Cairo,Tahoma,"Segoe UI",sans-serif;user-select:none;-webkit-user-select:none}
 a{color:inherit;text-decoration:none}
+/* شريط سحب + أزرار النافذة (بدون إطار النظام) */
+.win-chrome{
+  position:fixed;top:0;left:0;right:0;height:40px;z-index:2147483000;
+  display:flex;align-items:center;justify-content:flex-end;gap:6px;
+  padding:0 10px;-webkit-app-region:drag;app-region:drag;
+  background:linear-gradient(180deg,rgba(12,10,8,.92),rgba(12,10,8,.55) 70%,transparent);
+  pointer-events:auto;isolation:isolate;opacity:1!important;visibility:visible!important;display:flex!important;
+}
+.win-chrome .wc-title{margin-inline-end:auto;color:rgba(253,230,138,.8);font-size:12px;font-weight:900;letter-spacing:.18em;pointer-events:none}
+.win-chrome button{
+  -webkit-app-region:no-drag;app-region:no-drag;
+  width:36px;height:28px;border:0;border-radius:8px;cursor:pointer;
+  font-size:14px;font-weight:900;line-height:1;
+  background:rgba(60,44,24,.95);color:#fde68a;
+  border:1px solid rgba(251,191,36,.7);
+  box-shadow:0 0 0 1px rgba(0,0,0,.4),0 2px 8px rgba(0,0,0,.45);
+  transition:filter .12s,background .12s;
+}
+.win-chrome button:hover{filter:brightness(1.2)}
+.win-chrome button#winClose{background:rgba(185,28,28,.6);color:#fecaca;border-color:rgba(239,68,68,.8)}
+.win-chrome button#winClose:hover{background:rgba(239,68,68,.9);color:#fff}
 
 /* ---------- الخلفية ---------- */
 .bg{position:fixed;inset:0;z-index:0;
@@ -62,7 +92,7 @@ h1{direction:ltr;font:900 clamp(38px,7.4vw,84px)/1 Cairo,Tahoma,sans-serif;lette
 .pick::after{background:linear-gradient(90deg,var(--au),transparent)}
 
 /* ---------- البطاقات ---------- */
-.modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(16px,3vw,36px);width:min(1020px,100%);perspective:1400px}
+.modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(14px,2.5vw,28px);width:min(1180px,100%);perspective:1400px}
 .card{
   --c:var(--tq);--c2:var(--tq2);--cr:45,226,196;--mx:50%;--my:50%;
   position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(12px,2.2vh,22px);
@@ -77,6 +107,8 @@ h1{direction:ltr;font:900 clamp(38px,7.4vw,84px)/1 Cairo,Tahoma,sans-serif;lette
   animation:rise .9s cubic-bezier(.16,1,.3,1) both;outline:0}
 .card.build{--c:var(--au);--c2:var(--au2);--cr:255,190,61;animation-delay:.12s}
 .card.play{animation-delay:.24s}
+.card.store{--c:#a78bfa;--c2:#7c3aed;--cr:167,139,250;animation-delay:.36s}
+.card.store .ico svg{fill:#1e1035;stroke:none}
 .card::before,.card::after{content:"";position:absolute;width:30px;height:30px;pointer-events:none;border:0}
 .card::before{left:0;top:0;border-top:3px solid var(--c);border-left:3px solid var(--c);border-top-left-radius:4px}
 .card::after{right:0;bottom:0;border-bottom:3px solid var(--c);border-right:3px solid var(--c);border-bottom-right-radius:4px}
@@ -112,9 +144,30 @@ kbd{font:700 11px/1 Consolas,monospace;padding:5px 9px;border:1px solid var(--li
 @media (max-width:760px){
   html,body{overflow:auto}
   .page{justify-content:flex-start;gap:24px;padding-top:max(36px,env(safe-area-inset-top));padding-bottom:70px;min-height:100%}
+  .keys{display:none}
+}
+/* موبايل بالطول: الـ3 كروت فوق بعض */
+@media (max-width:760px) and (orientation:portrait){
   .modes{grid-template-columns:1fr}
   .card{min-height:230px;flex-direction:column}
+}
+/* موبايل بالعرض: الـ3 كروت جنب بعض زي الكمبيوتر بالظبط */
+@media (max-width:900px) and (orientation:landscape){
+  html,body{overflow:auto}
+  .page{justify-content:center;gap:clamp(10px,3vh,20px);padding:max(12px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+  .hero{gap:2px}
+  .mark{width:44px;height:44px;margin-bottom:0}
+  .mark-logo{width:44px;height:44px}
+  .sub{font-size:10px}
+  .pick{margin-top:4px}
+  .modes{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;width:min(1000px,100%)}
+  .card{min-height:0;flex-direction:column;padding:16px 10px;gap:8px}
+  .ico{width:clamp(56px,11vh,84px)}
+  .name{font-size:clamp(18px,4.2vh,26px)}
+  .go{padding:7px 16px;font-size:12px}
+  .num{font-size:30px;top:8px;inset-inline-end:12px}
   .keys{display:none}
+  .foot{bottom:6px}
 }
 @media (hover:none){.card{transform:none!important}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
@@ -193,7 +246,26 @@ kbd{font:700 11px/1 Consolas,monospace;padding:5px 9px;border:1px solid var(--li
   transition:opacity 1s cubic-bezier(.22,1,.36,1),transform 1s cubic-bezier(.22,1,.36,1)}
 .modes.boot-pop.reveal .card.play{transition-delay:.18s}
 .modes.boot-pop.reveal .card.build{transition-delay:.38s}
+.modes.boot-pop.reveal .card.store{transition-delay:.55s}
 
+
+/* منع سحب أزرار/كروت المحرك (غير احترافي) */
+a, button, .card, .modes, .go, .ico, .btn, [role="button"] {
+  -webkit-user-drag: none !important;
+  user-drag: none !important;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  -webkit-app-region: no-drag !important;
+  app-region: no-drag !important;
+}
+.card, a.card {
+  cursor: pointer;
+}
+img, svg {
+  -webkit-user-drag: none !important;
+  pointer-events: none;
+}
+.card img, .card svg, .ico svg { pointer-events: none; }
 </style>
 <script src="three.min.js"></script>
 <script src="player-preview.js"></script>
@@ -204,8 +276,14 @@ kbd{font:700 11px/1 Consolas,monospace;padding:5px 9px;border:1px solid var(--li
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Hawa">
 <link rel="apple-touch-icon" href="favicon-180.png">
+<link rel="stylesheet" href="hawa-theme.css">
 </head>
 <body>
+<div class="win-chrome" id="winChrome" aria-label="أزرار النافذة">
+  <span class="wc-title">HAWA ENGINE</span>
+  <button type="button" id="winMin" title="تصغير">—</button>
+  <button type="button" id="winClose" title="إغلاق">✕</button>
+</div>
 
 <div id="gate" aria-hidden="true">
   <div id="beam"></div>
@@ -220,8 +298,6 @@ kbd{font:700 11px/1 Consolas,monospace;padding:5px 9px;border:1px solid var(--li
 <canvas id="fx"></canvas>
 <div class="vig"></div>
 
-<div class="keys"><kbd>1</kbd><kbd>2</kbd><kbd>Enter</kbd></div>
-
 <main class="page boot-hide" id="mainPage">
   <header class="hero">
     <div class="mark"><img src="logo.png" alt="Hawa Engine" class="mark-logo"></div>
@@ -231,19 +307,26 @@ kbd{font:700 11px/1 Consolas,monospace;padding:5px 9px;border:1px solid var(--li
   </header>
 
   <section class="modes boot-pop" id="modeCards">
-    <a class="card play" href="game.html" data-c="#2de2c4" tabindex="0">
+    <a class="card play" draggable="false" href="my-games.html?desktop=1" data-c="#2de2c4" tabindex="0">
       <span class="num">01</span>
       <div class="ico"><svg viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z"/></svg></div>
       <div class="name">وضع اللعب</div>
       <div class="tag">PLAY</div>
       <span class="go">ابدأ <b>←</b></span>
     </a>
-    <a class="card build" href="build.html" data-c="#ffbe3d" tabindex="0">
+    <a class="card build" draggable="false" href="projects.html" data-c="#ffbe3d" tabindex="0">
       <span class="num">02</span>
       <div class="ico"><svg viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></div>
       <div class="name">وضع البناء</div>
       <div class="tag">BUILD</div>
       <span class="go">ابدأ <b>←</b></span>
+    </a>
+    <a class="card store" draggable="false" href="store.html?desktop=1" data-c="#a78bfa" tabindex="0">
+      <span class="num">03</span>
+      <div class="ico"><svg viewBox="0 0 24 24"><path d="M6 7V6a6 6 0 0 1 12 0v1h1.5A1.5 1.5 0 0 1 21 8.5v10A2.5 2.5 0 0 1 18.5 21h-13A2.5 2.5 0 0 1 3 18.5v-10A1.5 1.5 0 0 1 4.5 7H6zm2 0h8V6a4 4 0 0 0-8 0v1zm-1 3.5a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5zm10 0a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5z"/></svg></div>
+      <div class="name">المتجر</div>
+      <div class="tag">STORE</div>
+      <span class="go">تصفح <b>←</b></span>
     </a>
   </section>
 </main>
@@ -253,6 +336,20 @@ kbd{font:700 11px/1 Consolas,monospace;padding:5px 9px;border:1px solid var(--li
 
 <script>
 (function(){
+  /* منع سحب عناصر الواجهة */
+  document.addEventListener('dragstart', function(e){
+    var t = e.target;
+    if (!t) return;
+    if (t.closest && t.closest('a, button, .card, .mode-btn, .btn, [role="button"]')) {
+      e.preventDefault();
+      return false;
+    }
+    if (t.tagName === 'IMG' || t.tagName === 'SVG' || t.tagName === 'A' || t.tagName === 'BUTTON') {
+      e.preventDefault();
+      return false;
+    }
+  }, true);
+
   /* خلفية: شخصية حقيقية — كرافتة يمين/يسار · كاميرا سينمائية · لون بدلة متدرّج */
   (function () {
     var host = document.getElementById('fx');
@@ -260,7 +357,7 @@ kbd{font:700 11px/1 Consolas,monospace;padding:5px 9px;border:1px solid var(--li
     var T = window.THREE;
     var reduced = matchMedia('(prefers-reduced-motion:reduce)').matches;
 
-    var renderer = new T.WebGLRenderer({ canvas: host, antialias: true, alpha: true, powerPreference: 'low-power' });
+    var renderer = new T.WebGLRenderer({ canvas: host, antialias: true, alpha: true, powerPreference: 'high-performance' });
     renderer.setClearColor(0x000000, 0);
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.75));
     try { if (renderer.outputColorSpace != null) renderer.outputColorSpace = T.SRGBColorSpace; } catch (_) {}
@@ -483,12 +580,28 @@ kbd{font:700 11px/1 Consolas,monospace;padding:5px 9px;border:1px solid var(--li
       c.style.transform='rotateY('+((x-.5)*-10)+'deg) rotateX('+((y-.5)*8)+'deg) translateY(-6px)'});
     c.addEventListener('pointerleave',function(){c.style.transform='';c.style.setProperty('--mx','50%');c.style.setProperty('--my','50%')});
     c.addEventListener('click',function(e){
-      e.preventDefault();var href=c.getAttribute('href'),kind=c.classList.contains('build')?'build':'play';
-      if(window.HawaFX&&!HawaFX.busy)HawaFX.navigate(kind,href);else if(!window.HawaFX)location.href=href});
+      e.preventDefault();
+      var href=c.getAttribute('href');
+      var kind='play';
+      if(c.classList.contains('build')) kind='build';
+      else if(c.classList.contains('store')) kind='store';
+      // ديسكتوب Electron: الانتقال يشتغل الأول، وبعده تتفتح نافذة الوضع (وهي بتعمل انتقال الوصول بنفسها)
+      var desk = window.hawaDesktop;
+      var openFn = desk ? (kind === 'build' ? desk.openProjectsMode : kind === 'play' ? desk.openPlayMode : desk.openStoreMode) : null;
+      if (openFn) {
+        var openDesk = function () { try { openFn.call(desk, kind); } catch (err) { console.warn(err); } };
+        /* v211: handoff = المرحلة 1 هنا، والمرحلة 2 في النافذة الجديدة (أنيميشن مستمر) */
+        if (window.HawaFX && !HawaFX.busy && HawaFX.kinds[kind]) HawaFX.play(kind, openDesk, { handoff: true });
+        else openDesk();
+        return;
+      }
+      if(window.HawaFX&&!HawaFX.busy)HawaFX.navigate(kind,href);else location.href=href;
+    });
   });
   addEventListener('keydown',function(e){
-    if(e.key==='1')cards[0].click();
-    else if(e.key==='2')cards[1].click();
+    if(e.key==='1')cards[0]&&cards[0].click();
+    else if(e.key==='2')cards[1]&&cards[1].click();
+    else if(e.key==='3')cards[2]&&cards[2].click();
     else if(e.key==='Enter'&&document.activeElement&&document.activeElement.classList.contains('card'))document.activeElement.click();
   });
   addEventListener('pageshow',function(){document.getElementById('flash').classList.remove('on')});
@@ -521,7 +634,11 @@ kbd{font:700 11px/1 Consolas,monospace;padding:5px 9px;border:1px solid var(--li
   }
 
   var nav = (performance.getEntriesByType && performance.getEntriesByType('navigation')[0]) || {};
-  var skip = matchMedia('(prefers-reduced-motion: reduce)').matches || nav.type === 'back_forward';
+  var params = {};
+  try { params = Object.fromEntries(new URLSearchParams(location.search)); } catch (e) {}
+  // من Electron: دائماً الأنترو إلا لو المستخدم رجّع بالـ back
+  var forceIntro = params.intro === '1' || params.desktop === '1';
+  var skip = (!forceIntro) && (matchMedia('(prefers-reduced-motion: reduce)').matches || nav.type === 'back_forward');
   if (skip) { reveal(true); end(); }
   else {
     void g.offsetWidth;                                   /* تثبيت الحالة الأولية */
@@ -530,12 +647,27 @@ kbd{font:700 11px/1 Consolas,monospace;padding:5px 9px;border:1px solid var(--li
     at(1000, function () { g.classList.add('logo'); });    /* ظهور HAWA ENGINE */
     at(3000, function () { g.classList.add('charge'); });  /* توهج قبل الفتح */
     at(3350, openNow);                                     /* الانفتاح + الرئيسية */
+    at(8000, function () { openNow(); end(); });           /* أمان: متسيبش البوابة تعلق */
     g.addEventListener('click', openNow);
     addEventListener('keydown', function (e) {
       if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') openNow();
     }, { once: true });
   }
   addEventListener('pageshow', function (e) { if (e.persisted) { reveal(true); end(); } });
+})();
+</script>
+<script>
+(function(){
+  var api = window.hawaDesktop;
+  var minBtn = document.getElementById('winMin');
+  var closeBtn = document.getElementById('winClose');
+  if (minBtn) minBtn.onclick = function(){
+    if (api && api.minimizeWindow) api.minimizeWindow();
+  };
+  if (closeBtn) closeBtn.onclick = function(){
+    if (api && api.closeWindow) api.closeWindow();
+    else if (api && api.quitApp) api.quitApp();
+  };
 })();
 </script>
 

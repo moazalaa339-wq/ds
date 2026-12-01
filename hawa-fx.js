@@ -7,7 +7,8 @@
   var CFG = {
     test:  { C: 1400, D: 2000, rgb: [45, 226, 196],  rgb2: [255, 190, 61],  sub: '',   ar: '' },
     build: { C: 1900, D: 3000, rgb: [255, 190, 61],  rgb2: [255, 157, 28],  sub: '',   ar: '' },
-    play:  { C: 1750, D: 2800, rgb: [45, 226, 196],  rgb2: [20, 184, 160],  sub: '',   ar: '' }
+    play:  { C: 1750, D: 2800, rgb: [45, 226, 196],  rgb2: [20, 184, 160],  sub: '',   ar: '' },
+    store: { C: 1600, D: 2600, rgb: [167, 139, 250], rgb2: [124, 58, 237],  sub: '',   ar: '' }
   };
   var FLAG = 'hawa_fx_arrive';
 
@@ -70,7 +71,7 @@
   }
 
   
-  var cv = null, c = null, VW = 0, VH = 0, dpr = 1, raf = 0, busy = false;
+  var cv = null, c = null, VW = 0, VH = 0, dpr = 1, raf = 0, busy = false, watchdog = 0, pendingNav = null;
   function fit() {
     if (!cv) return;
     dpr = Math.min(W.devicePixelRatio || 1, 2);
@@ -78,19 +79,37 @@
     cv.width = Math.round(VW * dpr); cv.height = Math.round(VH * dpr);
     cv.style.width = VW + 'px'; cv.style.height = VH + 'px';
   }
+  /* الطبقة دي للعرض بس: pointer-events:none عشان ما تاكلش الكليكات لو وقفت فوق الصفحة */
   function mount() {
     unmount();
     cv = D.createElement('canvas'); cv.id = 'fx-layer-x1';
-    cv.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483000;pointer-events:auto;touch-action:none;cursor:default;background:transparent';
+    cv.style.cssText = 'position:fixed;left:0;top:0;z-index:2147483000;pointer-events:none;touch-action:none;cursor:default;background:transparent';
     (D.body || D.documentElement).appendChild(cv);
     c = cv.getContext('2d'); fit();
     W.addEventListener('resize', fit);
   }
   function unmount() {
     cancelAnimationFrame(raf);
+    clearTimeout(watchdog); watchdog = 0;
     W.removeEventListener('resize', fit);
     if (cv && cv.parentNode) cv.parentNode.removeChild(cv);
     cv = null; c = null; busy = false; api.busy = false;
+  }
+  /* مؤقت أمان: requestAnimationFrame ممكن يقف (نافذة مخفية/مش ظاهرة) والطبقة تفضل فوق الصفحة */
+  function armWatchdog(kind, extraMs) {
+    clearTimeout(watchdog);
+    var cfg = CFG[kind];
+    watchdog = setTimeout(function () {
+      var url = pendingNav;
+      pendingNav = null;
+      unmount();
+      // لو كان في تنقل معلّق والأنيميشن اتجمدت → روح للصفحة فوراً
+      if (url) {
+        try { location.href = url; } catch (_) {
+          try { location.assign(url); } catch (__) {}
+        }
+      }
+    }, (cfg ? cfg.C + cfg.D : 6000) + (extraMs || 0) + 2500);
   }
 
   
@@ -498,21 +517,42 @@
     play: function (kind, cb, opts) {
       opts = opts || {};
       if (busy || !CFG[kind]) return false;
-      if (W.matchMedia && W.matchMedia('(prefers-reduced-motion:reduce)').matches) { try { cb && cb(); } catch (e) { console.error(e); } return true; }
-      busy = true; api.busy = true; mount();
-      if (opts.sound !== false) sfx(kind);
+      if (W.matchMedia && W.matchMedia('(prefers-reduced-motion:reduce)').matches) {
+        try { if (opts.nav) location.href = opts.nav; else if (cb) cb(); } catch (e) { console.error(e); }
+        return true;
+      }
+      if (opts.nav) pendingNav = opts.nav;
+      busy = true; api.busy = true; mount(); armWatchdog(kind, 0);
+      /* v210: ممنوع أصوات أنيميشن الانتقال (اختبار / لعب / بناء / متجر) — الصوت فقط لو opts.sound === true صراحة */
+      if (opts.sound === true) sfx(kind);
       var cfg = CFG[kind], t0 = performance.now();
       (function loop(now) {
         if (!cv) return;
         var t = now - t0;
         if (t < cfg.C) { render(kind, t, opts.snap); raf = requestAnimationFrame(loop); return; }
+        /* نهاية المرحلة 1: غطاء كامل بنفس لون الوضع */
         render(kind, cfg.C, opts.snap);
         if (opts.nav) {
           try { sessionStorage.setItem(FLAG, kind + '|' + Date.now()); } catch (_) { }
+          pendingNav = null;
           location.href = opts.nav; return;
         }
         try { cb && cb(); } catch (e) { console.error('[HawaFX cb]', e); }
-        
+
+        /* v211 handoff: نافذة Electron جديدة هتكمّل phase2 (arrive)
+           نثبّت الغطاء هنا من غير phase2 عشان الأنيميشن يبان مستمر مش مقطوع/مكرر */
+        if (opts.handoff) {
+          try { sessionStorage.setItem(FLAG, kind + '|' + Date.now()); } catch (_) { }
+          /* غطاء ثابت لحد ما الصفحة/النافذة الجديدة تاخد السيطرة */
+          armWatchdog(kind, 6000);
+          (function hold(now2) {
+            if (!cv) return;
+            render(kind, cfg.C, opts.snap);
+            raf = requestAnimationFrame(hold);
+          })(performance.now());
+          return;
+        }
+
         raf = requestAnimationFrame(function () { phase2(kind, opts.snap); });
       })(performance.now());
       return true;
@@ -521,9 +561,17 @@
     preview: function (kind, t, snap) { if (!cv) { mount(); busy = true; api.busy = true; } render(kind, t, snap); },
     close: function () { unmount(); },
     navigate: function (kind, url) {
-      if (!CFG[kind]) { location.href = url; return; }
-      if (W.matchMedia && W.matchMedia('(prefers-reduced-motion:reduce)').matches) { location.href = url; return; }
-      if (!api.play(kind, null, { nav: url })) location.href = url;
+      if (!url) return;
+      if (!CFG[kind]) { try { location.href = url; } catch (_) { location.assign(url); } return; }
+      if (W.matchMedia && W.matchMedia('(prefers-reduced-motion:reduce)').matches) {
+        try { location.href = url; } catch (_) { location.assign(url); }
+        return;
+      }
+      pendingNav = url;
+      if (!api.play(kind, null, { nav: url })) {
+        pendingNav = null;
+        try { location.href = url; } catch (_) { location.assign(url); }
+      }
     },
     
     arrive: function () {
@@ -532,17 +580,37 @@
       if (!f) return false;
       var p = f.split('|'), kind = p[0];
       if (!CFG[kind] || Date.now() - (+p[1] || 0) > 12000) return false;
+      /* v210: منع تكرار الوصول لو الصفحة اتنفّذت مرتين أو الـ bfcache رجع */
+      if (busy) return false;
+      try {
+        if (W.__hawaFxArriveDone === kind) return false;
+        W.__hawaFxArriveDone = kind;
+        setTimeout(function () { try { if (W.__hawaFxArriveDone === kind) W.__hawaFxArriveDone = null; } catch (_) {} }, 8000);
+      } catch (_) {}
+      /* v211: ابدأ فوراً من منتصف الأنيميشن (غطاء كامل) عشان يبان امتداد لنفس الانتقال */
       busy = true; api.busy = true; mount(); render(kind, CFG[kind].C);
+      armWatchdog(kind, 3500);
       var started = false;
       function go() {
         if (started) return; started = true;
-        setTimeout(function () { raf = requestAnimationFrame(function () { phase2(kind, null); }); }, 180);
+        /* تأخير قصير جداً بس عشان أول فريم غطاء يتثبت قبل الكشف */
+        setTimeout(function () { raf = requestAnimationFrame(function () { phase2(kind, null); }); }, 40);
       }
-      if (D.readyState === 'complete') go(); else { W.addEventListener('load', go); setTimeout(go, 4500); }
+      if (D.readyState === 'complete' || D.readyState === 'interactive') go();
+      else { W.addEventListener('DOMContentLoaded', go); W.addEventListener('load', go); setTimeout(go, 2500); }
       return true;
     }
   };
   W.addEventListener('pageshow', function (e) { if (e.persisted) unmount(); });
   W.HawaFX = api;
+  /* نافذة Electron الجديدة بتيجي برابط فيه ?fxarrive=build|play|store → نشغّل انتقال الوصول، ونشيل البراميتر من الرابط */
+  try {
+    var qa = new URLSearchParams(location.search).get('fxarrive');
+    if (qa && CFG[qa]) {
+      sessionStorage.setItem(FLAG, qa + '|' + Date.now());
+      var u = new URL(location.href); u.searchParams.delete('fxarrive');
+      history.replaceState(null, '', u.pathname + (u.search || '') + u.hash);
+    }
+  } catch (_) { }
   try { api.arrive(); } catch (e) { console.error('[HawaFX arrive]', e); }
 })();
