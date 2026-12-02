@@ -1099,7 +1099,9 @@ try {
     /* قراءة بس: مجموعة اللاعب المحلي وقت اللعب (للاختبار والتشخيص) */
     rigOf: function () { return (typeof RT !== 'undefined' && RT && RT.rig) ? RT.rig : null; },
     chg: function () { return chg(); },
-    tip: function (t) { return tip(t); }
+    tip: function (t) { return tip(t); },
+    /* اختبار: إضافة كائن بنفس منطق الوضع (add) */
+    addObj: function (type, pos, ex) { return add(type, pos, ex); }
   };
 } catch (_) {}
 const OBJ = new Map(), MESH = new Map(), K = {};
@@ -2371,7 +2373,7 @@ function recolor(o) {
   m.traverse(x => { if (x.isMesh) x.userData.base = mat(o.color, o.type); if (x.isLight) x.color.set(o.color); });
   look(o);
 }
-function reg(o) { S.objs.push(o); OBJ.set(o.id, o); fillDefaults(o); mk(o); if (o.type === 'sobj') refreshPreview(o); else look(o); S.dirty = 1; return o; }
+function reg(o) { if (o && o.name != null) o.name = uniqueSceneName(o.name, o.id); S.objs.push(o); OBJ.set(o.id, o); fillDefaults(o); mk(o); if (o.type === 'sobj') refreshPreview(o); else look(o); S.dirty = 1; return o; }
 /* ===== عدد ديناميكي =====
    بارامتر عدد: { key:'photoCount', type:'number', count:true, value:2, min:0, max:8 }
    بارامترات الواحد: { key:'photo', type:'media', accept:'image', each:'photoCount', label:'صورة {i}', eachValues:['a.png','b.png'] }
@@ -2718,6 +2720,13 @@ function copyNameFor(name) {
     if (m) { const n = parseInt(toLatin(m[1]), 10); if (n > max) max = n; }
   }
   return base + ' ' + (max + 1);
+}
+function uniqueSceneName(name, exceptId) {
+  // v281: مفيش كائنين بنفس الاسم في المشهد — لو الاسم مستخدم بنضيف رقم (زي النسخ)
+  const raw = String(name || '').trim() || 'كائن';
+  const taken = (S.objs || []).some(x => x && x.id !== exceptId && String(x.name || '').trim() === raw);
+  if (!taken) return raw;
+  return copyNameFor(raw);
 }
 function dup() {
   const ids = selIds(); if (!ids.length) return;
@@ -10048,7 +10057,7 @@ $('#ins').addEventListener('input', e => {
   else if (k === 'pos' || k === 'rot' || k === 'scl') { const v = parseFloat(t.value); if (!isNaN(v)) { o[k][+t.dataset.i] = v; tf(o); selHelper(); } }
   else if (k === 'color') { o.color = t.value; recolor(o); }
   else if (k === 'solid') o.solid = t.checked;
-  else if (k === 'name') { o.name = t.value; hier(); }
+  else if (k === 'name') { o.name = uniqueSceneName(t.value, o.id); t.value = o.name; hier(); }
   chg();
 });
 /* نسخ/لصق الإحداثيات (الموضع · الدوران · الحجم):
@@ -14862,6 +14871,8 @@ const StoreFS = {
     });
   },
   supportsFolder() {
+    // v280: نسخة المتصفح بتحفظ دايماً في التخزين المحلي (IndexedDB) — مجلد قديم محفوظ ما يوقفش الحفظ
+    if (window.__hawaWebLocal) return false;
     if (typeof window.showDirectoryPicker === 'function') return true;
     try {
       if (window.HawaDeviceFS && typeof window.HawaDeviceFS.pickDirectory === 'function') {
@@ -15976,7 +15987,7 @@ function scheduleSave(ms) {
   try { S.needSave = 1; } catch (_) {}
   try { histSchedule(); } catch (_) {}
   clearTimeout(svT);
-  const base = ms == null ? 500 : Math.max(+ms || 0, 300);
+  const base = ms == null ? 500 : Math.max(+ms || 0, window.__hawaWebLocal ? 100 : 300);
   // لو الحفظ بياخد وقت (مشروع كبير) نزوّد الانتظار تلقائيًا عشان ما يبقاش في حفظ متواصل بيهنّج
   // V244: سقف أقل (1.5 ثانية بدل 4) عشان فترة الضياع عند الريفريش تفضل قصيرة حتى في المشاريع الكبيرة
   const wait = Math.max(base, Math.min(1500, (window.__hawaSaveMs || 0) * 3));
@@ -15999,7 +16010,8 @@ function chg() {
     }
   } catch (_) {}
   S.dirty = 1;
-  scheduleSave(600);
+  // v280: في نسخة المتصفح الكتابة على التخزين المحلي سريعة → حفظ أسرع (يقلل ضياع التعديل لو الصفحة اتقفلت بسرعة)
+  scheduleSave(window.__hawaWebLocal ? 120 : 600);
   try { refreshLive(); } catch (_) {}
 }
 /* تغيير جاي من Hawa Editor بس: بيحفظ مشاريع الفيديو (في نفس ملف الحفظ) ومابيلمسش البناء.
